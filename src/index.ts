@@ -12,6 +12,18 @@ import {
   exportStatsCsv,
 } from './csv';
 
+// ==================== حماية شاملة من الانهيار ====================
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[FATAL] Unhandled Rejection:', reason);
+  console.error('[FATAL] Promise:', promise);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[FATAL] Uncaught Exception:', err);
+  console.error('[FATAL] Stack:', err.stack);
+});
+
 // ==================== الإعدادات ====================
 
 const token = process.env.BOT_TOKEN;
@@ -111,6 +123,13 @@ function adminMenu(lang: Lang) {
   ]).resize();
 }
 
+function backKeyboard(lang: Lang, callback: string = 'back_home') {
+  const L = t(lang);
+  return Markup.inlineKeyboard([
+    [Markup.button.callback(L.buttons.backToMenu, callback)],
+  ]);
+}
+
 function matchAnyMenuLabel(text: string): string | null {
   const arMap: Record<string, string> = {
     '📝 التسجيل': 'register',
@@ -158,14 +177,22 @@ function matchAnyMenuLabel(text: string): string | null {
 // ==================== العمليات المشتركة ====================
 
 async function getStudent(telegramId: number) {
-  const { data, error } = await db
-    .from('students')
-    .select('*')
-    .eq('telegram_id', telegramId)
-    .neq('status', 'deleted')
-    .maybeSingle();
-  if (error) throw error;
-  return data;
+  try {
+    const { data, error } = await db
+      .from('students')
+      .select('*')
+      .eq('telegram_id', telegramId)
+      .neq('status', 'deleted')
+      .maybeSingle();
+    if (error) {
+      console.error('[getStudent] DB error:', error);
+      return null;
+    }
+    return data;
+  } catch (err) {
+    console.error('[getStudent] Exception:', err);
+    return null;
+  }
 }
 
 async function adminLog(
@@ -174,12 +201,16 @@ async function adminLog(
   studentId?: string,
   details: any = {}
 ) {
-  await db.from('admin_logs').insert({
-    admin_telegram_id: adminId,
-    action,
-    student_id: studentId || null,
-    details,
-  });
+  try {
+    await db.from('admin_logs').insert({
+      admin_telegram_id: adminId,
+      action,
+      student_id: studentId || null,
+      details,
+    });
+  } catch (err) {
+    console.error('[adminLog] error:', err);
+  }
 }
 
 function studentDetails(s: any, lang: Lang) {
@@ -269,6 +300,7 @@ bot.command('lang', async ctx => {
         Markup.button.callback(t('ar').language.arabic, 'lang_ar'),
         Markup.button.callback(t('ar').language.amharic, 'lang_am'),
       ],
+      [Markup.button.callback(L.buttons.back, 'back_home')],
     ])
   );
 });
@@ -289,7 +321,7 @@ bot.action('welcome_start', async ctx => {
   const bc = asBot(ctx);
   const lang = langOf(bc);
   await ctx.answerCbQuery();
-  await ctx.editMessageReplyMarkup(undefined);
+  await ctx.editMessageReplyMarkup(undefined).catch(() => {});
   await ctx.reply(
     '👇 اختر من القائمة:',
     isAdmin(ctx) ? adminMenu(lang) : mainMenu(lang)
@@ -303,6 +335,25 @@ bot.action('welcome_help', async ctx => {
   await ctx.replyWithMarkdown(t(lang).helpText(courseTitle));
 });
 
+// ==================== زر الرجوع ====================
+
+bot.action('back_home', async ctx => {
+  const bc = asBot(ctx);
+  await ctx.answerCbQuery();
+  await ctx.editMessageReplyMarkup(undefined).catch(() => {});
+  await sendHome(bc);
+});
+
+bot.action('cancel_flow', async ctx => {
+  const bc = asBot(ctx);
+  const lang = langOf(bc);
+  bc.session.flow = undefined;
+  await ctx.answerCbQuery();
+  await ctx.editMessageReplyMarkup(undefined).catch(() => {});
+  await ctx.reply(t(lang).errors.cancelled);
+  await sendHome(bc);
+});
+
 // ==================== تبديل اللغة ====================
 
 bot.action(/^lang_(ar|am)$/, async ctx => {
@@ -311,7 +362,7 @@ bot.action(/^lang_(ar|am)$/, async ctx => {
   bc.session.lang = lang;
   const L = t(lang);
   await ctx.answerCbQuery();
-  await ctx.editMessageText(L.language.changed);
+  await ctx.editMessageText(L.language.changed).catch(() => {});
   await sendHome(bc);
 });
 
@@ -326,6 +377,7 @@ bot.action('donate_now', async ctx => {
     L.donate.donateAccounts(),
     Markup.inlineKeyboard([
       [Markup.button.callback(L.donate.sendReceiptBtn, 'donate_send_receipt')],
+      [Markup.button.callback(L.buttons.back, 'back_home')],
     ])
   );
 });
@@ -347,7 +399,7 @@ bot.action('donate_send_receipt', async ctx => {
   const L = t(lang);
   await ctx.answerCbQuery();
   bc.session.flow = { kind: 'donate_receipt' };
-  await ctx.reply(L.donate.receiptPrompt);
+  await ctx.reply(L.donate.receiptPrompt, backKeyboard(lang, 'cancel_flow'));
 });
 
 // ==================== معالج موحد لأزرار القائمة ====================
@@ -372,6 +424,7 @@ bot.hears(/.*/, async (ctx, next) => {
             Markup.button.callback(t('ar').language.arabic, 'lang_ar'),
             Markup.button.callback(t('ar').language.amharic, 'lang_am'),
           ],
+          [Markup.button.callback(L.buttons.back, 'back_home')],
         ])
       );
       return;
@@ -385,14 +438,19 @@ bot.hears(/.*/, async (ctx, next) => {
           mainMenu(lang)
         );
       bc.session.flow = { kind: 'register', step: 0, data: {} };
-      await ctx.reply(L.register.start);
+      await ctx.reply(L.register.start, backKeyboard(lang, 'cancel_flow'));
       return;
     }
 
     case 'account': {
       const s = await getStudent(ctx.from!.id);
       if (!s) return ctx.reply(L.errors.noAccount, mainMenu(lang));
-      await ctx.reply(studentDetails(s, lang), mainMenu(lang));
+      await ctx.reply(
+        studentDetails(s, lang),
+        Markup.inlineKeyboard([
+          [Markup.button.callback(L.buttons.back, 'back_home')],
+        ])
+      );
       return;
     }
 
@@ -419,6 +477,7 @@ bot.hears(/.*/, async (ctx, next) => {
         L.attendance.prompt(todayDayName(lang), todayStr()),
         Markup.inlineKeyboard([
           [Markup.button.callback(L.attendance.presentBtn, 'attendance_present')],
+          [Markup.button.callback(L.buttons.back, 'back_home')],
         ])
       );
       return;
@@ -429,7 +488,7 @@ bot.hears(/.*/, async (ctx, next) => {
       if (!s || s.status !== 'active')
         return ctx.reply(L.errors.onlyActive, mainMenu(lang));
       bc.session.flow = { kind: 'excuse', step: 0, data: {} };
-      await ctx.reply(L.excuse.askDate);
+      await ctx.reply(L.excuse.askDate, backKeyboard(lang, 'cancel_flow'));
       return;
     }
 
@@ -437,7 +496,7 @@ bot.hears(/.*/, async (ctx, next) => {
       const s = await getStudent(ctx.from!.id);
       if (!s) return ctx.reply(L.errors.registerFirst, mainMenu(lang));
       bc.session.flow = { kind: 'support' };
-      await ctx.reply(L.support.prompt);
+      await ctx.reply(L.support.prompt, backKeyboard(lang, 'cancel_flow'));
       return;
     }
 
@@ -447,6 +506,7 @@ bot.hears(/.*/, async (ctx, next) => {
         Markup.inlineKeyboard([
           [Markup.button.callback(L.donate.donateNowBtn, 'donate_now')],
           [Markup.button.callback(L.donate.contactAdminBtn, 'donate_contact')],
+          [Markup.button.callback(L.buttons.back, 'back_home')],
         ])
       );
       return;
@@ -459,7 +519,11 @@ bot.hears(/.*/, async (ctx, next) => {
         .select('*')
         .eq('status', 'pending')
         .order('created_at');
-      if (!data?.length) return ctx.reply(L.admin.registrations.none);
+      if (!data?.length)
+        return ctx.reply(
+          L.admin.registrations.none,
+          backKeyboard(lang, 'back_home')
+        );
       for (const s of data)
         await ctx.reply(
           `${L.register.newRequest}\n${studentDetails(s, lang)}`,
@@ -486,7 +550,11 @@ bot.hears(/.*/, async (ctx, next) => {
         .select('*, students(full_name,student_code)')
         .eq('status', 'pending')
         .order('created_at');
-      if (!data?.length) return ctx.reply(L.admin.excuses.none);
+      if (!data?.length)
+        return ctx.reply(
+          L.admin.excuses.none,
+          backKeyboard(lang, 'back_home')
+        );
       for (const e of data)
         await ctx.reply(
           `${L.excuse.newRequest}\n` +
@@ -567,7 +635,8 @@ bot.hears(/.*/, async (ctx, next) => {
         `${S.neverAbsentList}\n` +
           (neverAbsent
             .map((s: any) => `${s.student_code || '—'} – ${s.full_name}`)
-            .join('\n') || S.noneYet)
+            .join('\n') || S.noneYet),
+        backKeyboard(lang, 'back_home')
       );
       return;
     }
@@ -580,6 +649,7 @@ bot.hears(/.*/, async (ctx, next) => {
         Markup.inlineKeyboard([
           [Markup.button.callback(A.males, 'admin_students_male')],
           [Markup.button.callback(A.females, 'admin_students_female')],
+          [Markup.button.callback(L.buttons.back, 'back_home')],
         ])
       );
       return;
@@ -597,6 +667,7 @@ bot.hears(/.*/, async (ctx, next) => {
             Markup.button.callback(B.female, 'broadcast_female'),
           ],
           [Markup.button.callback(B.single, 'broadcast_single')],
+          [Markup.button.callback(L.buttons.back, 'back_home')],
         ])
       );
       return;
@@ -610,7 +681,11 @@ bot.hears(/.*/, async (ctx, next) => {
         .eq('direction', 'student_to_admin')
         .order('created_at', { ascending: false })
         .limit(30);
-      if (!data?.length) return ctx.reply(L.support.noMessages);
+      if (!data?.length)
+        return ctx.reply(
+          L.support.noMessages,
+          backKeyboard(lang, 'back_home')
+        );
       for (const m of data) {
         const tgId = await getTelegramId(m.student_id);
         await ctx.reply(
@@ -647,6 +722,7 @@ bot.hears(/.*/, async (ctx, next) => {
           [Markup.button.callback(E.attendance, 'export_attendance')],
           [Markup.button.callback(E.excuses, 'export_excuses')],
           [Markup.button.callback(E.stats, 'export_stats')],
+          [Markup.button.callback(L.buttons.back, 'back_home')],
         ])
       );
       return;
@@ -695,6 +771,7 @@ async function showAttendanceReport(ctx: BotContext) {
   await ctx.reply(L.attendance.absentList);
   for (const x of absent)
     await ctx.reply(`${x.student_code || '—'} – ${x.full_name}`);
+  await ctx.reply('—', backKeyboard(lang, 'back_home'));
 }
 
 // ==================== تسجيل الحضور ====================
@@ -889,7 +966,7 @@ bot.action(/^student_approve_(.+)$/, async ctx => {
     .catch(console.error);
 
   await ctx.answerCbQuery();
-  await ctx.editMessageReplyMarkup(undefined);
+  await ctx.editMessageReplyMarkup(undefined).catch(() => {});
 });
 
 bot.action(/^student_reject_(.+)$/, async ctx => {
@@ -1249,7 +1326,7 @@ bot.action(/^excuse_approve_(.+)$/, async ctx => {
     excuseId: ctx.match[1],
   });
   await ctx.answerCbQuery();
-  await ctx.editMessageReplyMarkup(undefined);
+  await ctx.editMessageReplyMarkup(undefined).catch(() => {});
 });
 
 bot.action(/^excuse_reject_(.+)$/, async ctx => {
@@ -1326,6 +1403,7 @@ bot.action(/^admin_student_(.+)$/, async ctx => {
         ),
       ],
       [Markup.button.callback(A.delete, `student_delete_${s.id}`)],
+      [Markup.button.callback(t(lang).buttons.back, 'back_home')],
     ])
   );
 });
@@ -1404,14 +1482,14 @@ bot.action(/^confirm_delete_(.+)$/, async ctx => {
     .single();
   if (data) await adminLog(ctx.from!.id, 'soft_delete_student', data.id);
   await ctx.answerCbQuery(A.deleteDone);
-  await ctx.editMessageText(A.deleted);
+  await ctx.editMessageText(A.deleted).catch(() => {});
 });
 
 bot.action('cancel_delete', async ctx => {
   const bc = asBot(ctx);
   const lang = langOf(bc);
   await ctx.answerCbQuery(t(lang).admin.students.cancelDone);
-  await ctx.editMessageReplyMarkup(undefined);
+  await ctx.editMessageReplyMarkup(undefined).catch(() => {});
 });
 
 // ==================== الرسائل الجماعية ====================
@@ -1520,7 +1598,7 @@ bot.action('broadcast_cancel', async ctx => {
   bc.session.flow = undefined;
   const lang = langOf(bc);
   await ctx.answerCbQuery();
-  await ctx.editMessageText(t(lang).admin.broadcast.cancelled);
+  await ctx.editMessageText(t(lang).admin.broadcast.cancelled).catch(() => {});
 });
 
 // ==================== تصدير CSV ====================
@@ -1550,7 +1628,7 @@ bot.action('export_attendance', async ctx => {
   const E = t(lang).admin.export;
   await ctx.answerCbQuery();
   bc.session.flow = { kind: 'export_attendance_range' };
-  await ctx.reply(E.attendanceRange);
+  await ctx.reply(E.attendanceRange, backKeyboard(lang, 'cancel_flow'));
 });
 
 bot.action('export_excuses', async ctx => {
@@ -1603,10 +1681,16 @@ async function getTelegramId(studentId: string) {
 // ==================== معالجة الأخطاء ====================
 
 bot.catch((err, ctx) => {
-  console.error('Bot error', err);
-  const bc = asBot(ctx);
-  const lang = langOf(bc);
-  ctx.reply(t(lang).errors.generic).catch(() => {});
+  console.error('[bot.catch] Error:', err);
+  console.error('[bot.catch] Update type:', ctx.updateType);
+  console.error('[bot.catch] From:', ctx.from?.id);
+  try {
+    const bc = asBot(ctx);
+    const lang = langOf(bc);
+    ctx.reply(t(lang).errors.generic).catch(() => {});
+  } catch {
+    // ignore
+  }
 });
 
 // ==================== تشغيل Cron ====================
@@ -1631,12 +1715,21 @@ http
     console.log(`[health] HTTP server listening on port ${PORT}`);
   });
 
-// ==================== تشغيل البوت ====================
+// ==================== تشغيل البوت مع إعادة محاولة ====================
 
-bot
-  .launch()
-  .then(() => console.log(`${courseTitle} bot started (ar/am)`))
-  .catch(console.error);
+async function launchBot() {
+  try {
+    await bot.launch();
+    console.log(`${courseTitle} bot started (ar/am)`);
+  } catch (err) {
+    console.error('[launch] Failed to start bot:', err);
+    console.log('[launch] Retrying in 10 seconds...');
+    await new Promise(r => setTimeout(r, 10_000));
+    return launchBot();
+  }
+}
+
+launchBot();
 
 process.once('SIGINT', () => bot.stop('SIGINT'));
 process.once('SIGTERM', () => bot.stop('SIGTERM'));
