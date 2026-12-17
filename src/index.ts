@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import http from 'http';
 import { Telegraf, Markup, Context, session } from 'telegraf';
 import { createClient } from '@supabase/supabase-js';
 import WebSocket from 'ws';
@@ -1510,9 +1511,29 @@ bot.catch((err, ctx) => {
   ctx.reply(t(lang).errors.generic).catch(() => {});
 });
 
-// ==================== تشغيل Cron + البوت ====================
+// ==================== تشغيل Cron ====================
 
 setupCron(bot);
+
+// ==================== Health Check Server ====================
+// Render يتوقع منفذ HTTP مفتوح ليعتبر الخدمة "Web Service" صالحة
+const PORT = Number(process.env.PORT) || 3000;
+
+http
+  .createServer((req, res) => {
+    if (req.url === '/health' || req.url === '/') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', bot: 'running' }));
+    } else {
+      res.writeHead(404);
+      res.end();
+    }
+  })
+  .listen(PORT, '0.0.0.0', () => {
+    console.log(`[health] HTTP server listening on port ${PORT}`);
+  });
+
+// ==================== تشغيل البوت ====================
 
 bot
   .launch()
