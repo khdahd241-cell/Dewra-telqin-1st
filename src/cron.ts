@@ -1,12 +1,16 @@
 import cron from 'node-cron';
 import { Telegraf } from 'telegraf';
 import { createClient } from '@supabase/supabase-js';
+import WebSocket from 'ws';
 import { t, type Lang } from './i18n';
 
 const db = createClient(
   process.env.SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  { auth: { persistSession: false, autoRefreshToken: false } }
+  {
+    auth: { persistSession: false, autoRefreshToken: false },
+    realtime: { transport: WebSocket as any },
+  }
 );
 
 const tz = process.env.TIME_ZONE || 'Africa/Addis_Ababa';
