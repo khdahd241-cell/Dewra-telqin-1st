@@ -2,6 +2,13 @@ import 'dotenv/config';
 import { Telegraf, Markup, Context, session } from 'telegraf';
 import { createClient } from '@supabase/supabase-js';
 import { t, dayNameFor, type Lang } from './i18n';
+import { setupCron } from './cron';
+import {
+  exportStudentsCsv,
+  exportAttendanceCsv,
+  exportExcusesCsv,
+  exportStatsCsv,
+} from './csv';
 
 // ==================== الإعدادات ====================
 
@@ -46,7 +53,8 @@ type Flow =
     }
   | { kind: 'admin_reply'; studentId: string; telegramId: number }
   | { kind: 'reject_registration'; studentId: string }
-  | { kind: 'reject_excuse'; excuseId: string };
+  | { kind: 'reject_excuse'; excuseId: string }
+  | { kind: 'export_attendance_range' };
 
 interface SessionData {
   flow?: Flow;
@@ -56,6 +64,9 @@ interface SessionData {
 interface BotContext extends Context {
   session: SessionData;
 }
+
+// دالة مساعدة للتحويل الآمن
+const asBot = (ctx: Context): BotContext => ctx as unknown as BotContext;
 
 bot.use(session({ defaultSession: () => ({ lang: 'ar' }) }));
 
@@ -97,11 +108,10 @@ function adminMenu(lang: Lang) {
     [L.adminMenu.excuses, L.adminMenu.attendance],
     [L.adminMenu.stats, L.adminMenu.broadcast],
     [L.adminMenu.support, L.adminMenu.donate],
-    [L.adminMenu.changeLang],
+    [L.adminMenu.export, L.adminMenu.changeLang],
   ]).resize();
 }
 
-// مطابقة أزرار القائمة بغض النظر عن اللغة
 function matchAnyMenuLabel(text: string): string | null {
   const arMap: Record<string, string> = {
     '📝 التسجيل': 'register',
@@ -129,6 +139,7 @@ function matchAnyMenuLabel(text: string): string | null {
     '📣 الرسائل الجماعية': 'adm_broadcast',
     '💬 الاستفسارات': 'adm_support',
     '🤲 التبرع': 'adm_donate',
+    '📤 تصدير CSV': 'adm_export',
   };
   const adminAmMap: Record<string, string> = {
     '👥 ተማሪዎችን አስተዳድር': 'adm_students',
@@ -138,6 +149,7 @@ function matchAnyMenuLabel(text: string): string | null {
     '📣 የጅምላ መልእክቶች': 'adm_broadcast',
     '💬 ጥያቄዎች': 'adm_support',
     '🤲 ልገሳ': 'adm_donate',
+    '📤 CSV አውጣ': 'adm_export',
   };
   return (
     arMap[text] || amMap[text] || adminArMap[text] || adminAmMap[text] || null
@@ -184,7 +196,6 @@ async function sendHome(ctx: BotContext) {
   const L = t(lang);
   const menu = isAdmin(ctx) ? adminMenu(lang) : mainMenu(lang);
 
-  // رسالة ترحيب غنية مع زرّي "ابدأ" و"مساعدة"
   await ctx.replyWithMarkdown(
     L.welcomeRich(courseTitle),
     Markup.inlineKeyboard([
@@ -193,11 +204,10 @@ async function sendHome(ctx: BotContext) {
     ])
   );
 
-  // ثم القائمة الرئيسية
   await ctx.reply(isAdmin(ctx) ? '👑 قائمة المشرف:' : '👇 القائمة:', menu);
 }
 
-// ==================== لوحات المفاتيح المضمّنة ====================
+// ==================== لوحات المفاتيح ====================
 
 function genderKeyboard(lang: Lang) {
   const L = t(lang);
@@ -242,16 +252,16 @@ function timeKeyboard(lang: Lang, selected: string[] = []) {
 
 // ==================== الأوامر الأساسية ====================
 
-bot.start(async ctx => sendHome(ctx as BotContext));
+bot.start(async ctx => sendHome(asBot(ctx)));
 
 bot.command('help', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   await ctx.replyWithMarkdown(t(lang).helpText(courseTitle));
 });
 
 bot.command('lang', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const L = t(langOf(bc));
   await ctx.reply(
     L.language.choose,
@@ -265,7 +275,7 @@ bot.command('lang', async ctx => {
 });
 
 bot.command('cancel', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   bc.session.flow = undefined;
   const lang = langOf(bc);
   await ctx.reply(
@@ -277,7 +287,7 @@ bot.command('cancel', async ctx => {
 // ==================== أزرار رسالة الترحيب ====================
 
 bot.action('welcome_start', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   await ctx.answerCbQuery();
   await ctx.editMessageReplyMarkup(undefined);
@@ -288,7 +298,7 @@ bot.action('welcome_start', async ctx => {
 });
 
 bot.action('welcome_help', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   await ctx.answerCbQuery();
   await ctx.replyWithMarkdown(t(lang).helpText(courseTitle));
@@ -297,7 +307,7 @@ bot.action('welcome_help', async ctx => {
 // ==================== تبديل اللغة ====================
 
 bot.action(/^lang_(ar|am)$/, async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = ctx.match[1] as Lang;
   bc.session.lang = lang;
   const L = t(lang);
@@ -315,7 +325,7 @@ bot.hears(/.*/, async (ctx, next) => {
   const action = matchAnyMenuLabel(text);
   if (!action) return next();
 
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const L = t(lang);
 
@@ -470,26 +480,26 @@ bot.hears(/.*/, async (ctx, next) => {
         .from('attendance')
         .select('student_id,attendance_date,status');
 
-      const active = (students || []).filter(s => s.status === 'active');
-      const males = active.filter(s => s.gender === 'male').length;
-      const females = active.filter(s => s.gender === 'female').length;
+      const active = (students || []).filter((s: any) => s.status === 'active');
+      const males = active.filter((s: any) => s.gender === 'male').length;
+      const females = active.filter((s: any) => s.gender === 'female').length;
       const todayRows = (att || []).filter(
-        a => a.attendance_date === todayStr() && a.status === 'present'
+        (a: any) => a.attendance_date === todayStr() && a.status === 'present'
       );
       const neverAbsent = active.filter(
-        s =>
+        (s: any) =>
           !(att || []).some(
-            a => a.student_id === s.id && a.status === 'absent'
+            (a: any) => a.student_id === s.id && a.status === 'absent'
           )
       );
       const counts = active
-        .map(s => ({
+        .map((s: any) => ({
           s,
           count: (att || []).filter(
-            a => a.student_id === s.id && a.status === 'present'
+            (a: any) => a.student_id === s.id && a.status === 'present'
           ).length,
         }))
-        .sort((a, b) => b.count - a.count);
+        .sort((a: any, b: any) => b.count - a.count);
 
       const S = L.admin.stats;
       let out =
@@ -498,7 +508,7 @@ bot.hears(/.*/, async (ctx, next) => {
         `${S.females}: ${females}\n` +
         `${S.active}: ${active.length}\n` +
         `${S.pending}: ${
-          (students || []).filter(s => s.status === 'pending').length
+          (students || []).filter((s: any) => s.status === 'pending').length
         }\n` +
         `${S.presentToday}: ${todayRows.length}\n` +
         `${S.neverAbsent}: ${neverAbsent.length}\n\n` +
@@ -506,7 +516,7 @@ bot.hears(/.*/, async (ctx, next) => {
       out += counts
         .slice(0, 30)
         .map(
-          (x, i) =>
+          (x: any, i: number) =>
             `${i + 1}. ${x.s.full_name} (${x.s.student_code || '—'}): ${
               x.count
             } ${S.dayUnit}`
@@ -516,7 +526,7 @@ bot.hears(/.*/, async (ctx, next) => {
       await ctx.reply(
         `${S.neverAbsentList}\n` +
           (neverAbsent
-            .map(s => `${s.student_code || '—'} – ${s.full_name}`)
+            .map((s: any) => `${s.student_code || '—'} – ${s.full_name}`)
             .join('\n') || S.noneYet)
       );
       return;
@@ -587,10 +597,25 @@ bot.hears(/.*/, async (ctx, next) => {
         await ctx.reply(L.donate.admin(BANK_ACCOUNT, BANK_NAME));
       return;
     }
+
+    case 'adm_export': {
+      if (!isAdmin(ctx)) return;
+      const E = L.admin.export;
+      await ctx.reply(
+        E.choose,
+        Markup.inlineKeyboard([
+          [Markup.button.callback(E.students, 'export_students')],
+          [Markup.button.callback(E.attendance, 'export_attendance')],
+          [Markup.button.callback(E.excuses, 'export_excuses')],
+          [Markup.button.callback(E.stats, 'export_stats')],
+        ])
+      );
+      return;
+    }
   }
 });
 
-// ==================== تقرير الحضور (للمشرف) ====================
+// ==================== تقرير الحضور ====================
 
 async function showAttendanceReport(ctx: BotContext) {
   const lang = langOf(ctx);
@@ -609,7 +634,9 @@ async function showAttendanceReport(ctx: BotContext) {
   const presentCodes = new Set(
     (present || []).map((x: any) => x.students?.student_code)
   );
-  const absent = (active || []).filter(s => !presentCodes.has(s.student_code));
+  const absent = (active || []).filter(
+    (s: any) => !presentCodes.has(s.student_code)
+  );
 
   await ctx.reply(
     L.attendance.reportHeader(
@@ -634,7 +661,7 @@ async function showAttendanceReport(ctx: BotContext) {
 // ==================== تسجيل الحضور ====================
 
 bot.action('attendance_present', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const L = t(lang);
 
@@ -642,13 +669,11 @@ bot.action('attendance_present', async ctx => {
   if (!s || s.status !== 'active')
     return ctx.answerCbQuery(L.attendance.notActivated);
 
-  const { error } = await db
-    .from('attendance')
-    .insert({
-      student_id: s.id,
-      attendance_date: todayStr(),
-      status: 'present',
-    });
+  const { error } = await db.from('attendance').insert({
+    student_id: s.id,
+    attendance_date: todayStr(),
+    status: 'present',
+  });
 
   if (error && (error as any).code !== '23505') {
     console.error(error);
@@ -664,7 +689,7 @@ bot.action('attendance_present', async ctx => {
 // ==================== تسجيل Callbacks ====================
 
 bot.action(/^reg_gender_(male|female)$/, async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const f = bc.session.flow;
   if (!f || f.kind !== 'register') return ctx.answerCbQuery();
   const lang = langOf(bc);
@@ -675,7 +700,7 @@ bot.action(/^reg_gender_(male|female)$/, async ctx => {
 });
 
 bot.action(/^reg_level_(over_10|over_20|completed)$/, async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const f = bc.session.flow;
   if (!f || f.kind !== 'register') return ctx.answerCbQuery();
   const lang = langOf(bc);
@@ -686,7 +711,7 @@ bot.action(/^reg_level_(over_10|over_20|completed)$/, async ctx => {
 });
 
 bot.action(/^reg_time_(\d+)$/, async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const f = bc.session.flow;
   if (!f || f.kind !== 'register') return ctx.answerCbQuery();
   const lang = langOf(bc);
@@ -704,7 +729,7 @@ bot.action(/^reg_time_(\d+)$/, async ctx => {
 });
 
 bot.action('reg_times_done', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const f = bc.session.flow;
   if (!f || f.kind !== 'register') return ctx.answerCbQuery();
   const lang = langOf(bc);
@@ -730,7 +755,7 @@ bot.action('reg_times_done', async ctx => {
 });
 
 bot.action('reg_submit', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const f = bc.session.flow;
   if (!f || f.kind !== 'register') return ctx.answerCbQuery();
   const lang = langOf(bc);
@@ -789,7 +814,7 @@ bot.action('reg_submit', async ctx => {
 });
 
 bot.action('reg_cancel', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   bc.session.flow = undefined;
   const lang = langOf(bc);
   await ctx.answerCbQuery();
@@ -830,7 +855,7 @@ bot.action(/^student_approve_(.+)$/, async ctx => {
 
 bot.action(/^student_reject_(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   bc.session.flow = { kind: 'reject_registration', studentId: ctx.match[1] };
   await ctx.answerCbQuery();
@@ -840,13 +865,44 @@ bot.action(/^student_reject_(.+)$/, async ctx => {
 // ==================== معالج النصوص الموحد ====================
 
 bot.on('text', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const f = bc.session.flow;
   if (!f) return;
 
   const lang = langOf(bc);
   const L = t(lang);
   const text = ctx.message.text.trim();
+
+  // تصدير الحضور بنطاق تاريخ
+  if (f.kind === 'export_attendance_range') {
+    const E = L.admin.export;
+    const input = text.trim();
+    let fromDate: string | undefined;
+    let toDate: string | undefined;
+
+    if (input && input !== 'الكل' && input !== 'ሁሉም') {
+      const parts = input.split(/[\s\-–]+/).filter(Boolean);
+      if (parts.length >= 2) {
+        fromDate = parts[0];
+        toDate = parts[1];
+      } else if (/^\d{4}-\d{2}-\d{2}$/.test(parts[0])) {
+        fromDate = parts[0];
+      }
+    }
+
+    bc.session.flow = undefined;
+    try {
+      const { filename, buffer } = await exportAttendanceCsv(fromDate, toDate);
+      await ctx.replyWithDocument(
+        { source: buffer, filename },
+        { caption: E.caption(filename) }
+      );
+    } catch (err) {
+      console.error(err);
+      await ctx.reply(E.failed);
+    }
+    return;
+  }
 
   if (f.kind === 'register') {
     const d = f.data;
@@ -1066,7 +1122,7 @@ bot.on('text', async ctx => {
   }
 });
 
-// ==================== الاستئذان (موافقة/رفض) ====================
+// ==================== الاستئذان ====================
 
 bot.action(/^excuse_approve_(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
@@ -1099,7 +1155,7 @@ bot.action(/^excuse_approve_(.+)$/, async ctx => {
 
 bot.action(/^excuse_reject_(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   bc.session.flow = { kind: 'reject_excuse', excuseId: ctx.match[1] };
   await ctx.answerCbQuery();
@@ -1108,7 +1164,7 @@ bot.action(/^excuse_reject_(.+)$/, async ctx => {
 
 bot.action(/^support_reply_([^_]+)_(\d+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   bc.session.flow = {
     kind: 'admin_reply',
@@ -1123,7 +1179,7 @@ bot.action(/^support_reply_([^_]+)_(\d+)$/, async ctx => {
 
 bot.action(/^admin_students_(male|female)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const A = t(lang).admin.students;
   const { data } = await db
@@ -1145,7 +1201,7 @@ bot.action(/^admin_students_(male|female)$/, async ctx => {
 
 bot.action(/^admin_student_(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const A = t(lang).admin.students;
   const { data: s } = await db
@@ -1177,7 +1233,7 @@ bot.action(/^admin_student_(.+)$/, async ctx => {
 
 bot.action(/^student_freeze_(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const A = t(lang).admin.students;
   const { data } = await db
@@ -1198,7 +1254,7 @@ bot.action(/^student_freeze_(.+)$/, async ctx => {
 
 bot.action(/^student_unfreeze_(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const A = t(lang).admin.students;
   const { data } = await db
@@ -1219,7 +1275,7 @@ bot.action(/^student_unfreeze_(.+)$/, async ctx => {
 
 bot.action(/^student_delete_(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const A = t(lang).admin.students;
   await ctx.editMessageReplyMarkup(
@@ -1238,7 +1294,7 @@ bot.action(/^student_delete_(.+)$/, async ctx => {
 
 bot.action(/^confirm_delete_(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const A = t(lang).admin.students;
   const { data } = await db
@@ -1253,7 +1309,7 @@ bot.action(/^confirm_delete_(.+)$/, async ctx => {
 });
 
 bot.action('cancel_delete', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   await ctx.answerCbQuery(t(lang).admin.students.cancelDone);
   await ctx.editMessageReplyMarkup(undefined);
@@ -1263,7 +1319,7 @@ bot.action('cancel_delete', async ctx => {
 
 bot.action('broadcast_single', async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const B = t(lang).admin.broadcast;
   const { data } = await db
@@ -1284,7 +1340,7 @@ bot.action('broadcast_single', async ctx => {
 
 bot.action(/^broadcast_pick_(.+)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   bc.session.flow = {
     kind: 'broadcast',
@@ -1297,7 +1353,7 @@ bot.action(/^broadcast_pick_(.+)$/, async ctx => {
 
 bot.action(/^broadcast_(all|male|female)$/, async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   bc.session.flow = {
     kind: 'broadcast',
@@ -1309,7 +1365,7 @@ bot.action(/^broadcast_(all|male|female)$/, async ctx => {
 
 bot.action('broadcast_send', async ctx => {
   if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   const f = bc.session.flow;
   if (!f || f.kind !== 'broadcast_confirm')
@@ -1347,7 +1403,7 @@ bot.action('broadcast_send', async ctx => {
 });
 
 bot.action('broadcast_edit', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const f = bc.session.flow;
   const lang = langOf(bc);
   if (f?.kind === 'broadcast_confirm')
@@ -1361,11 +1417,77 @@ bot.action('broadcast_edit', async ctx => {
 });
 
 bot.action('broadcast_cancel', async ctx => {
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   bc.session.flow = undefined;
   const lang = langOf(bc);
   await ctx.answerCbQuery();
   await ctx.editMessageText(t(lang).admin.broadcast.cancelled);
+});
+
+// ==================== تصدير CSV ====================
+
+bot.action('export_students', async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
+  const bc = asBot(ctx);
+  const lang = langOf(bc);
+  const E = t(lang).admin.export;
+  await ctx.answerCbQuery(E.sending);
+  try {
+    const { filename, buffer } = await exportStudentsCsv();
+    await ctx.replyWithDocument(
+      { source: buffer, filename },
+      { caption: E.caption(filename) }
+    );
+  } catch (err) {
+    console.error(err);
+    await ctx.reply(E.failed);
+  }
+});
+
+bot.action('export_attendance', async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
+  const bc = asBot(ctx);
+  const lang = langOf(bc);
+  const E = t(lang).admin.export;
+  await ctx.answerCbQuery();
+  bc.session.flow = { kind: 'export_attendance_range' };
+  await ctx.reply(E.attendanceRange);
+});
+
+bot.action('export_excuses', async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
+  const bc = asBot(ctx);
+  const lang = langOf(bc);
+  const E = t(lang).admin.export;
+  await ctx.answerCbQuery(E.sending);
+  try {
+    const { filename, buffer } = await exportExcusesCsv();
+    await ctx.replyWithDocument(
+      { source: buffer, filename },
+      { caption: E.caption(filename) }
+    );
+  } catch (err) {
+    console.error(err);
+    await ctx.reply(E.failed);
+  }
+});
+
+bot.action('export_stats', async ctx => {
+  if (!isAdmin(ctx)) return ctx.answerCbQuery(t('ar').errors.unauthorized);
+  const bc = asBot(ctx);
+  const lang = langOf(bc);
+  const E = t(lang).admin.export;
+  await ctx.answerCbQuery(E.sending);
+  try {
+    const { filename, buffer } = await exportStatsCsv();
+    await ctx.replyWithDocument(
+      { source: buffer, filename },
+      { caption: E.caption(filename) }
+    );
+  } catch (err) {
+    console.error(err);
+    await ctx.reply(E.failed);
+  }
 });
 
 // ==================== مساعدات ====================
@@ -1383,10 +1505,14 @@ async function getTelegramId(studentId: string) {
 
 bot.catch((err, ctx) => {
   console.error('Bot error', err);
-  const bc = ctx as BotContext;
+  const bc = asBot(ctx);
   const lang = langOf(bc);
   ctx.reply(t(lang).errors.generic).catch(() => {});
 });
+
+// ==================== تشغيل Cron + البوت ====================
+
+setupCron(bot);
 
 bot
   .launch()
