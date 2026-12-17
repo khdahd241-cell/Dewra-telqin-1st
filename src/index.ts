@@ -33,10 +33,6 @@ const tz = process.env.TIME_ZONE || 'Africa/Addis_Ababa';
 const courseTitle =
   process.env.COURSE_TITLE || 'دورة الإمام الجزري للتلقين - الدفعة الأولى';
 
-const BANK_ACCOUNT = '1000285374425';
-const BANK_NAME = 'خالد أحمد مصطفى';
-const BANK_ROLE = 'مدير المقرأة';
-
 // ==================== الأنواع ====================
 
 type Flow =
@@ -57,7 +53,8 @@ type Flow =
   | { kind: 'admin_reply'; studentId: string; telegramId: number }
   | { kind: 'reject_registration'; studentId: string }
   | { kind: 'reject_excuse'; excuseId: string }
-  | { kind: 'export_attendance_range' };
+  | { kind: 'export_attendance_range' }
+  | { kind: 'donate_receipt' };
 
 interface SessionData {
   flow?: Flow;
@@ -318,6 +315,41 @@ bot.action(/^lang_(ar|am)$/, async ctx => {
   await sendHome(bc);
 });
 
+// ==================== أزرار التبرع ====================
+
+bot.action('donate_now', async ctx => {
+  const bc = asBot(ctx);
+  const lang = langOf(bc);
+  const L = t(lang);
+  await ctx.answerCbQuery();
+  await ctx.replyWithMarkdown(
+    L.donate.donateAccounts(),
+    Markup.inlineKeyboard([
+      [Markup.button.callback(L.donate.sendReceiptBtn, 'donate_send_receipt')],
+    ])
+  );
+});
+
+bot.action('donate_contact', async ctx => {
+  const bc = asBot(ctx);
+  const lang = langOf(bc);
+  await ctx.answerCbQuery();
+  await ctx.reply(
+    lang === 'am'
+      ? '📞 ዳይሬክተር: አቡ ዘይድ ኻሊድ አህመድ አልወልዲ\n📱 0990161372'
+      : '📞 المدير: أبو زيد خالد أحمد الولدي\n📱 0990161372'
+  );
+});
+
+bot.action('donate_send_receipt', async ctx => {
+  const bc = asBot(ctx);
+  const lang = langOf(bc);
+  const L = t(lang);
+  await ctx.answerCbQuery();
+  bc.session.flow = { kind: 'donate_receipt' };
+  await ctx.reply(L.donate.receiptPrompt);
+});
+
 // ==================== معالج موحد لأزرار القائمة ====================
 
 bot.hears(/.*/, async (ctx, next) => {
@@ -410,7 +442,13 @@ bot.hears(/.*/, async (ctx, next) => {
     }
 
     case 'donate': {
-      await ctx.reply(L.donate.student(BANK_ACCOUNT, BANK_NAME, BANK_ROLE));
+      await ctx.replyWithMarkdown(
+        L.donate.student(),
+        Markup.inlineKeyboard([
+          [Markup.button.callback(L.donate.donateNowBtn, 'donate_now')],
+          [Markup.button.callback(L.donate.contactAdminBtn, 'donate_contact')],
+        ])
+      );
       return;
     }
 
@@ -595,8 +633,7 @@ bot.hears(/.*/, async (ctx, next) => {
     }
 
     case 'adm_donate': {
-      if (isAdmin(ctx))
-        await ctx.reply(L.donate.admin(BANK_ACCOUNT, BANK_NAME));
+      if (isAdmin(ctx)) await ctx.replyWithMarkdown(L.donate.admin());
       return;
     }
 
@@ -875,6 +912,11 @@ bot.on('text', async ctx => {
   const L = t(lang);
   const text = ctx.message.text.trim();
 
+  if (f.kind === 'donate_receipt') {
+    await handleReceipt(bc, ctx, text);
+    return;
+  }
+
   if (f.kind === 'export_attendance_range') {
     const E = L.admin.export;
     const input = text.trim();
@@ -1122,6 +1164,62 @@ bot.on('text', async ctx => {
     );
   }
 });
+
+// ==================== استقبال إيصال التبرع (صورة) ====================
+
+bot.on('photo', async ctx => {
+  const bc = asBot(ctx);
+  const f = bc.session.flow;
+  if (!f || f.kind !== 'donate_receipt') return;
+
+  const photo = ctx.message.photo[ctx.message.photo.length - 1];
+  const caption = ctx.message.caption || '';
+
+  await handleReceipt(bc, ctx, caption, photo.file_id);
+});
+
+// ==================== دالة معالجة الإيصال ====================
+
+async function handleReceipt(
+  bc: BotContext,
+  ctx: Context,
+  text: string,
+  photoFileId?: string
+) {
+  const lang = langOf(bc);
+  const L = t(lang);
+
+  bc.session.flow = undefined;
+  await ctx.replyWithMarkdown(L.donate.receiptThanks);
+
+  const senderName = ctx.from
+    ? `${ctx.from.first_name || ''} ${ctx.from.last_name || ''}`.trim() ||
+      ctx.from.username ||
+      String(ctx.from.id)
+    : '—';
+  const senderUsername = ctx.from?.username ? `@${ctx.from.username}` : '—';
+
+  for (const id of admins) {
+    try {
+      const adminMsg =
+        `${L.donate.newReceipt}\n\n` +
+        `👤 من: ${senderName}\n` +
+        `🔗 ${senderUsername}\n` +
+        `🆔 ${ctx.from?.id}\n\n` +
+        `📝 ملاحظة: ${text || '—'}`;
+
+      if (photoFileId) {
+        await bot.telegram.sendPhoto(Number(id), photoFileId, {
+          caption: adminMsg,
+        });
+      } else {
+        await bot.telegram.sendMessage(Number(id), adminMsg);
+      }
+    } catch (err) {
+      console.error('[receipt] notify admin error:', err);
+    }
+  }
+}
 
 // ==================== الاستئذان ====================
 
@@ -1516,7 +1614,7 @@ bot.catch((err, ctx) => {
 setupCron(bot);
 
 // ==================== Health Check Server ====================
-// Render يتوقع منفذ HTTP مفتوح ليعتبر الخدمة "Web Service" صالحة
+
 const PORT = Number(process.env.PORT) || 3000;
 
 http
