@@ -1,5 +1,4 @@
 export const am = {
-  // ==================== እንኳን ደህና መጡ ====================
   welcome: (course: string) =>
     `እንኳን ወደ ${course} በደህና መጡ\nከታች ካለው ምናሌ ይምረጡ።`,
   welcomeRich: (course: string) =>
@@ -23,7 +22,6 @@ export const am = {
     `/cancel – የአሁኑን ሂደት ሰርዝ\n\n` +
     `አስተዳደሩን ለማግኘት «💬 ጥያቄ እና ማብራሪያ» የሚለውን ይጠቀሙ።`,
 
-  // ==================== ምናሌዎች ====================
   menu: {
     register: '📝 ምዝገባ',
     account: '👤 መለዬ',
@@ -43,9 +41,9 @@ export const am = {
     support: '💬 ጥያቄዎች',
     donate: '🤲 ልገሳ',
     changeLang: '🌐 ቋንቋ ቀይር',
+    export: '📤 CSV አውጣ',
   },
 
-  // ==================== ስህተቶች ====================
   errors: {
     generic: 'ያልተጠበቀ ስህተት ተከስቷል። እንደገና ይሞክሩ ወይም አስተዳደሩን ያግኙ።',
     unauthorized: 'ፈቃድ የለዎትም',
@@ -65,7 +63,6 @@ export const am = {
     cancelled: 'የአሁኑ ሂደት ተሰርዟል።',
   },
 
-  // ==================== ምዝገባ ====================
   register: {
     alreadyExists: (details: string) =>
       `አስቀድመው ምዝገባ ወይም መለያ አለዎት።\n${details}`,
@@ -122,7 +119,6 @@ export const am = {
       'ጥያቄውን መላክ አልተቻለም። ምናልባት ቀድሞ ጥያቄ አለዎት።',
   },
 
-  // ==================== መለዬ ====================
   account: {
     details: (s: any) =>
       `👤 የተማሪ መረጃ\n` +
@@ -139,7 +135,6 @@ export const am = {
       `ሁኔታ: ${s.status}`,
   },
 
-  // ==================== ተገኝነት ====================
   attendance: {
     already: (day: string, date: string) =>
       `✅ የዛሬ ተገኝነትዎ ተመዝግቧል (${day} ${date})። አላህ ይባርክዎ።`,
@@ -156,7 +151,6 @@ export const am = {
     absentList: 'ዛሬ ያልተገኙ:',
   },
 
-  // ==================== ፈቃድ ====================
   excuse: {
     askDate: 'የፈቃድ ቀን በ YYYY-MM-DD ቅርጸት ይጻፉ፦',
     askPeriod:
@@ -173,7 +167,6 @@ export const am = {
     rejectSent: 'ፈቃዱ ተቀንሶ ተማሪው ተጠንቅቋል።',
   },
 
-  // ==================== ጥያቄዎች ====================
   support: {
     prompt: 'መልእክትዎን ወይም ጥያቄዎን ይጻፉ፣ ወደ መስጊድ አስተዳደር ይደርሳል፦',
     sent: 'ጥያቄዎ ወደ አስተዳደር ደርሷል፣ በቅርቡ መልስ ይሰጥዎታል።',
@@ -186,7 +179,6 @@ export const am = {
     noMessages: 'ጥያቄዎች የሉም።',
   },
 
-  // ==================== ልገሳ ====================
   donate: {
     student: (account: string, name: string, role: string) =>
       `🤲 ለኢማም አልጀዘሪ መስጊድ ሕንፃ ያውጡ፣ ለቁርአን አገልግሎትና ለተማሪዎቹ ብርሃን ይሁን።\n\n` +
@@ -198,7 +190,6 @@ export const am = {
       `የልገሳ ሂሳብ: ${account}\n${name} – የመስጊድ ዳይሬክተር`,
   },
 
-  // ==================== አስተዳደር ====================
   admin: {
     students: {
       chooseGender: 'የተማሪዎች ዝርዝር ይምረጡ፦',
@@ -267,9 +258,20 @@ export const am = {
       result: (sent: number, failed: number) =>
         `ተልኳል።\nተሳክቷል: ${sent}\nአልተሳካም: ${failed}`,
     },
+    export: {
+      choose: 'ምን ማውጣት ይፈልጋሉ?',
+      students: '📋 ተማሪዎች',
+      attendance: '📅 ተገኝነት',
+      excuses: '🗒 ፈቃዶች',
+      stats: '📊 ስታቲስቲክስ',
+      sending: '⏳ በማዘጋጀት ላይ...',
+      done: '✅ ተልኳል',
+      failed: '❌ መላክ አልተቻለም',
+      caption: (file: string) => `📤 ${file}`,
+      attendanceRange: 'የቀን ክልል ያስገቡ (YYYY-MM-DD) ወይም "ሁሉም" ይላኩ:',
+    },
   },
 
-  // ==================== ቋንቋ ====================
   language: {
     choose: 'ቋንቋ ይምረጡ፦',
     arabic: '🇸🇦 العربية',
@@ -277,7 +279,6 @@ export const am = {
     changed: 'ቋንቋ ወደ አማርኛ ተቀይሯል።',
   },
 
-  // ==================== የሳምንት ቀናት ====================
   days: {
     sunday: 'እሁድ',
     monday: 'ሰኞ',
