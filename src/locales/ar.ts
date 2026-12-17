@@ -31,6 +31,11 @@ export const ar = {
     donate: '🤲 التبرع لبناء المقرأة',
     changeLang: '🌐 تغيير اللغة',
   },
+  buttons: {
+    back: '🔙 رجوع',
+    backToMenu: '🔙 رجوع للقائمة',
+    home: '🏠 القائمة الرئيسية',
+  },
   adminMenu: {
     students: '👥 إدارة الطلاب',
     registrations: '📥 طلبات التسجيل',
