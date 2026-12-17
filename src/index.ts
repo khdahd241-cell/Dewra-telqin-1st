@@ -1267,7 +1267,7 @@ async function handleReceipt(
   const L = t(lang);
 
   bc.session.flow = undefined;
-  await ctx.replyWithMarkdown(L.donate.receiptThanks);
+  await ctx.replyWithMarkdown(L.donate.receiptThanks());
 
   const senderName = ctx.from
     ? `${ctx.from.first_name || ''} ${ctx.from.last_name || ''}`.trim() ||
