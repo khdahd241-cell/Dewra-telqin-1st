@@ -31,6 +31,11 @@ export const am = {
     donate: '🤲 ለመስጊድ ሕንፃ ልገሳ',
     changeLang: '🌐 ቋንቋ ቀይር',
   },
+  buttons: {
+    back: '🔙 ተመለስ',
+    backToMenu: '🔙 ወደ ምናሌ ተመለስ',
+    home: '🏠 ዋና ምናሌ',
+  },
   adminMenu: {
     students: '👥 ተማሪዎችን አስተዳድር',
     registrations: '📥 የምዝገባ ጥያቄዎች',
