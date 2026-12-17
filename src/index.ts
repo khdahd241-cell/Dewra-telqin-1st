@@ -146,7 +146,7 @@ function matchAnyMenuLabel(text: string): string | null {
     '📅 ተገኝነት እና አለመገኘት': 'attendance',
     '🗒 ፈቃድ መጠየቅ': 'excuse',
     '💬 ጥያቄ እና ማብራሪያ': 'support',
-    '🤲 ለመስጊድ ሕንፃ ልገሳ': 'donate',
+    '🤲 ለመቅራእ ሕንፃ ልገሳ': 'donate',
     '🌐 ቋንቋ ቀይር': 'changeLang',
   };
   const adminArMap: Record<string, string> = {
@@ -366,14 +366,14 @@ bot.action(/^lang_(ar|am)$/, async ctx => {
   await sendHome(bc);
 });
 
-// ==================== أزرار التبرع ====================
+// ==================== أزرار التبرع (بدون Markdown — لضمان العمل) ====================
 
 bot.action('donate_now', async ctx => {
   const bc = asBot(ctx);
   const lang = langOf(bc);
   const L = t(lang);
   await ctx.answerCbQuery();
-  await ctx.replyWithMarkdown(
+  await ctx.reply(
     L.donate.donateAccounts(),
     Markup.inlineKeyboard([
       [Markup.button.callback(L.donate.sendReceiptBtn, 'donate_send_receipt')],
@@ -501,7 +501,7 @@ bot.hears(/.*/, async (ctx, next) => {
     }
 
     case 'donate': {
-      await ctx.replyWithMarkdown(
+      await ctx.reply(
         L.donate.student(),
         Markup.inlineKeyboard([
           [Markup.button.callback(L.donate.donateNowBtn, 'donate_now')],
@@ -708,7 +708,7 @@ bot.hears(/.*/, async (ctx, next) => {
     }
 
     case 'adm_donate': {
-      if (isAdmin(ctx)) await ctx.replyWithMarkdown(L.donate.admin());
+      if (isAdmin(ctx)) await ctx.reply(L.donate.admin());
       return;
     }
 
@@ -1267,7 +1267,7 @@ async function handleReceipt(
   const L = t(lang);
 
   bc.session.flow = undefined;
-  await ctx.replyWithMarkdown(L.donate.receiptThanks());
+  await ctx.reply(L.donate.receiptThanks());
 
   const senderName = ctx.from
     ? `${ctx.from.first_name || ''} ${ctx.from.last_name || ''}`.trim() ||
