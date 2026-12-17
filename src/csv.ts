@@ -1,9 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
+import WebSocket from 'ws';
 
 const db = createClient(
   process.env.SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  { auth: { persistSession: false, autoRefreshToken: false } }
+  {
+    auth: { persistSession: false, autoRefreshToken: false },
+    realtime: { transport: WebSocket as any },
+  }
 );
 
 function escapeCsv(v: any): string {
