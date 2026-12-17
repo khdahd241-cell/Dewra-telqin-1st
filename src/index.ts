@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { Telegraf, Markup, Context, session } from 'telegraf';
 import { createClient } from '@supabase/supabase-js';
+import WebSocket from 'ws';
 import { t, dayNameFor, type Lang } from './i18n';
 import { setupCron } from './cron';
 import {
@@ -21,6 +22,7 @@ if (!token || !supabaseUrl || !serviceKey)
 const bot = new Telegraf(token);
 const db = createClient(supabaseUrl, serviceKey, {
   auth: { persistSession: false, autoRefreshToken: false },
+  realtime: { transport: WebSocket as any },
 });
 
 const admins = new Set(
@@ -65,7 +67,6 @@ interface BotContext extends Context {
   session: SessionData;
 }
 
-// دالة مساعدة للتحويل الآمن
 const asBot = (ctx: Context): BotContext => ctx as unknown as BotContext;
 
 bot.use(session({ defaultSession: () => ({ lang: 'ar' }) }));
@@ -873,7 +874,6 @@ bot.on('text', async ctx => {
   const L = t(lang);
   const text = ctx.message.text.trim();
 
-  // تصدير الحضور بنطاق تاريخ
   if (f.kind === 'export_attendance_range') {
     const E = L.admin.export;
     const input = text.trim();
